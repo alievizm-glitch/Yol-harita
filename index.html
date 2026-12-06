@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Marşrut İzləyici</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+        #map { height: 100vh; width: 100vw; }
+        
+        /* Yuxarı statistika paneli */
+        .hud-panel {
+            position: fixed;
+            top: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            background: rgba(17, 24, 39, 0.9);
+            color: white;
+            padding: 12px 20px;
+            border-radius: 14px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+            display: flex;
+            gap: 20px;
+            backdrop-filter: blur(6px);
+        }
+        .metric { display: flex; flex-direction: column; align-items: center; }
+        .metric-val { font-size: 18px; font-weight: 700; color: #38bdf8; }
+        .metric-lbl { font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px; }
+
+        /* Aşağı idarəetmə paneli */
+        .controls {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 12px 16px;
+            border-radius: 14px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+            display: flex;
+            gap: 8px;
+        }
+        button {
+            padding: 10px 14px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 14px;
+            white-space: nowrap;
+        }
+        #startBtn { background: #16a34a; color: white; }
+        #stopBtn { background: #dc2626; color: white; display: none; }
+        #exportBtn { background: #2563eb; color: white; }
+        #clearBtn { background: #e5e7eb; color: #1f2937; }
+    </style>
+</head>
+<body>
+
+<div class="hud-panel">
+    <div class="metric">
+        <span class="metric-val" id="distVal">0.00</span>
+        <span class="metric-lbl">Məsafə (km)</span>
+    </div>
+    <div class="metric">
+        <span class="metric-val" id="speedVal">0.0</span>
+        <span class="metric-lbl">Orta Sürət (km/s)</span>
+    </div>
+    <div class="metric">
+        <span class="metric-val" id="timeVal">00:00</span>
+        <span class="metric-lbl">Müddət</span>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="controls">
+    <button id="startBtn">Başla</button>
+    <button id="stopBtn">Dayandır</button>
+    <button id="exportBtn">GeoJSON</button>
+    <button id="clearBtn">Təmizlə</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    const map = L.map('map').setView([40.5855, 49.6317], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    // Yaddaşdan dataları oxu
+    let pathCoords = JSON.parse(localStorage.getItem('savedRoute')) || [];
+    let totalDistanceKm = parseFloat(localStorage.getItem('totalDistanceKm')) || 0;
+    let elapsedSeconds = parseInt(localStorage.getItem('elapsedSeconds')) || 0;
+
+    let watchId = null;
+    let timerInterval = null;
+    let polyline = L.polyline(pathCoords, { color: '#ef4444', weight: 5 }).addTo(map);
+    let currentMarker = null;
+
+    const distValEl = document.getElementById('distVal');
+    const speedValEl = document.getElementById('speedVal');
+    const timeValEl = document.getElementById('timeVal');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+
+    // Haversine düsturu: İki koordinat arasındakı məsafəni km ilə hesablayır
+    function calculateDistance(lat1, lon1, lat2, lon2) {
+        const R = 6371; // Yerin radiusu (km)
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                  Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return R * c;
+    }
+
+    function formatTime(sec) {
+        const hrs = Math.floor(sec / 3600);
+        const mins = Math.floor((sec % 3600) / 60);
+        const secs = sec % 60;
+        if (hrs > 0) {
+            return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function updateMetricsUI() {
+        distValEl.textContent = totalDistanceKm.toFixed(2);
+        timeValEl.textContent = formatTime(elapsedSeconds);
+        
+        // Orta sürət = ümumi məsafə (km) / ümumi vaxt (saat)
+        const hours = elapsedSeconds / 3600;
+        const avgSpeed = hours > 0 ? (totalDistanceKm / hours) : 0;
+        speedValEl.textContent = avgSpeed.toFixed(1);
+    }
+
+    function updateMapUI() {
+        polyline.setLatLngs(pathCoords);
+        if (pathCoords.length > 0) {
+            const last = pathCoords[pathCoords.length - 1];
+            if (!currentMarker) {
+                currentMarker = L.circleMarker(last, { radius: 8, color: '#2563eb', fillOpacity: 0.9 }).addTo(map);
+            } else {
+                currentMarker.setLatLng(last);
+            }
+            map.setView(last, 16);
+        }
+        updateMetricsUI();
+    }
+
+    updateMapUI();
+
+    startBtn.onclick = () => {
+        if (!navigator.geolocation) {
+            alert("Brauzeriniz GPS dəstəkləmir.");
+            return;
+        }
+        startBtn.style.display = 'none';
+        stopBtn.style.display = 'inline-block';
+
+        // Saniyəölçəni işə sal
+        timerInterval = setInterval(() => {
+            elapsedSeconds++;
+            localStorage.setItem('elapsedSeconds', elapsedSeconds);
+            updateMetricsUI();
+        }, 1000);
+
+        watchId = navigator.geolocation.watchPosition(
+            (pos) => {
+                const { latitude, longitude, accuracy } = pos.coords;
+                if (accuracy <= 50) {
+                    if (pathCoords.length > 0) {
+                        const prev = pathCoords[pathCoords.length - 1];
+                        const segmentDist = calculateDistance(prev[0], prev[1], latitude, longitude);
+                        
+                        // GPS yerində titrəməsini (drift) süzmək üçün minimum 3 metr (0.003 km) hərəkət şərti
+                        if (segmentDist >= 0.003) {
+                            totalDistanceKm += segmentDist;
+                            pathCoords.push([latitude, longitude]);
+                            localStorage.setItem('totalDistanceKm', totalDistanceKm);
+                            localStorage.setItem('savedRoute', JSON.stringify(pathCoords));
+                            updateMapUI();
+                        }
+                    } else {
+                        pathCoords.push([latitude, longitude]);
+                        localStorage.setItem('savedRoute', JSON.stringify(pathCoords));
+                        updateMapUI();
+                    }
+                }
+            },
+            (err) => alert("GPS xətası: " + err.message),
+            { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+        );
+    };
+
+    stopBtn.onclick = () => {
+        if (watchId !== null) {
+            navigator.geolocation.clearWatch(watchId);
+            watchId = null;
+        }
+        if (timerInterval !== null) {
+            clearInterval(timerInterval);
+            timerInterval = null;
+        }
+        stopBtn.style.display = 'none';
+        startBtn.style.display = 'inline-block';
+    };
+
+    document.getElementById('exportBtn').onclick = () => {
+        if (pathCoords.length === 0) return alert("Yükləmək üçün marşrut yoxdur.");
+        const geojson = {
+            type: "Feature",
+            geometry: {
+                type: "LineString",
+                coordinates: pathCoords.map(c => [c[1], c[0]])
+            },
+            properties: {
+                created: new Date().toISOString(),
+                distance_km: Number(totalDistanceKm.toFixed(3)),
+                duration_seconds: elapsedSeconds,
+                avg_speed_kmh: elapsedSeconds > 0 ? Number((totalDistanceKm / (elapsedSeconds / 3600)).toFixed(2)) : 0
+            }
+        };
+        const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `marsrut_${new Date().toISOString().slice(0,10)}.geojson`;
+        a.click();
+    };
+
+    document.getElementById('clearBtn').onclick = () => {
+        if (confirm("Yaddaşdakı marşrut və statistika silinsin?")) {
+            stopBtn.onclick();
+            pathCoords = [];
+            totalDistanceKm = 0;
+            elapsedSeconds = 0;
+            localStorage.removeItem('savedRoute');
+            localStorage.removeItem('totalDistanceKm');
+            localStorage.removeItem('elapsedSeconds');
+            if (currentMarker) { map.removeLayer(currentMarker); currentMarker = null; }
+            updateMapUI();
+        }
+    };
+</script>
+</body>
+</html>
