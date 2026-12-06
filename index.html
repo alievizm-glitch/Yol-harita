@@ -17,15 +17,15 @@
             left: 50%;
             transform: translateX(-50%);
             z-index: 1000;
-            background: rgba(9, 13, 22, 0.82);
+            background: rgba(9, 13, 22, 0.85);
             color: white;
             padding: 10px 18px;
             border-radius: 16px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
             display: flex;
             gap: 16px;
             backdrop-filter: blur(12px);
-            border: 1px solid rgba(56, 189, 248, 0.25);
+            border: 1px solid rgba(56, 189, 248, 0.3);
         }
         .metric { display: flex; flex-direction: column; align-items: center; min-width: 56px; }
         .metric-val { font-size: 16px; font-weight: 800; color: #38bdf8; font-variant-numeric: tabular-nums; }
@@ -35,7 +35,7 @@
         .gps-warn { color: #facc15 !important; }
         .gps-bad  { color: #f87171 !important; }
 
-        /* Sağ idarəetmə düymələri (3D bucaq, Rejim, Fokus) */
+        /* Sağ idarəetmə düymələri */
         .side-controls {
             position: fixed;
             top: 86px;
@@ -46,17 +46,18 @@
             gap: 8px;
         }
         .icon-btn {
-            background: rgba(9, 13, 22, 0.85);
+            background: rgba(9, 13, 22, 0.88);
             color: #f8fafc;
-            border: 1px solid rgba(255, 255, 255, 0.18);
+            border: 1px solid rgba(255, 255, 255, 0.2);
             padding: 10px 12px;
             border-radius: 12px;
             font-size: 13px;
             font-weight: 700;
             cursor: pointer;
             backdrop-filter: blur(8px);
-            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.45);
             transition: all 0.2s;
+            text-align: left;
         }
         .icon-btn.active {
             background: #0284c7;
@@ -94,10 +95,10 @@
             left: 50%;
             transform: translateX(-50%);
             z-index: 1000;
-            background: rgba(9, 13, 22, 0.88);
+            background: rgba(9, 13, 22, 0.9);
             padding: 10px 14px;
             border-radius: 16px;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            box-shadow: 0 8px 32px rgba(0,0,0,0.55);
             display: flex;
             gap: 8px;
             backdrop-filter: blur(12px);
@@ -141,7 +142,7 @@
 
 <div class="side-controls">
     <button class="icon-btn active" id="tiltBtn">📐 3D Bucaq</button>
-    <button class="icon-btn" id="layerBtn">🛰️ Peyk / 3D Şəhər</button>
+    <button class="icon-btn active" id="layerBtn">🛰️ Google HD Peyk</button>
     <button class="icon-btn active" id="followBtn">🧭 Avto-İzləmə</button>
 </div>
 
@@ -155,20 +156,42 @@
 </div>
 
 <script>
-    // Xəritə üslubları: 1) Peyk + Küçə Etiketləri, 2) 3D Binalı Vektor Xəritə
-    const satelliteStyle = {
+    // 1. Google Hybrid Peyk (Küçə adları + Yüksək keyfiyyətli real peyk, Overzoom dəstəyi ilə)
+    const googleSatStyle = {
+        version: 8,
+        sources: {
+            'google-sat': {
+                type: 'raster',
+                tiles: [
+                    'https://mt0.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+                    'https://mt1.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+                    'https://mt2.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+                    'https://mt3.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}'
+                ],
+                tileSize: 256,
+                maxzoom: 20 // 20-dən sonra boz ekran vermir, mövcud HD təsviri böyüdür
+            }
+        },
+        layers: [
+            { id: 'google-sat-layer', type: 'raster', source: 'google-sat' }
+        ]
+    };
+
+    // 2. Esri World Imagery Peyk (maxzoom: 18 ilə kilidlənib ki, "Map data not yet available" çıxmasın)
+    const esriSatStyle = {
         version: 8,
         sources: {
             'esri-sat': {
                 type: 'raster',
                 tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
                 tileSize: 256,
-                attribution: '© Esri World Imagery'
+                maxzoom: 18
             },
             'esri-labels': {
                 type: 'raster',
                 tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
-                tileSize: 256
+                tileSize: 256,
+                maxzoom: 18
             }
         },
         layers: [
@@ -177,24 +200,29 @@
         ]
     };
 
-    // Pulsuz 3D binalı vektor üslubu (OpenFreeMap)
+    // 3. 3D Binalı Vektor Xəritə
     const vector3DStyle = 'https://tiles.openfreemap.org/styles/liberty';
 
-    let isSatellite = true;
+    const styles = [
+        { name: '🛰️ Google HD Peyk', style: googleSatStyle, is3DBuildings: false },
+        { name: '🌍 Esri Peyk', style: esriSatStyle, is3DBuildings: false },
+        { name: '🏙️ 3D Binalar', style: vector3DStyle, is3DBuildings: true }
+    ];
+    let currentStyleIndex = 0;
     let is3DTilt = true;
     let isAutoFollow = true;
 
     const map = new maplibregl.Map({
         container: 'map',
-        style: satelliteStyle,
-        center: [49.6317, 40.5855], // [uzunluq, enlik]
-        zoom: 17,
-        pitch: 60, // 3D perspektiv bucağı
+        style: styles[0].style,
+        center: [49.6317, 40.5855],
+        zoom: 17.5,
+        maxZoom: 22,
+        pitch: 60,
         bearing: 0,
         antialias: true
     });
 
-    // Yaddaşdan marşrutu oxu (MapLibre [lon, lat] formatında işləyir)
     let pathCoords = JSON.parse(localStorage.getItem('savedRoute3D')) || [];
     let totalDistanceKm = parseFloat(localStorage.getItem('totalDistanceKm')) || 0;
     let elapsedSeconds = parseInt(localStorage.getItem('elapsedSeconds')) || 0;
@@ -203,12 +231,10 @@
     let watchId = null;
     let timerInterval = null;
 
-    // Canlı pulsasiyalı marker yaradılması
     const markerEl = document.createElement('div');
     markerEl.className = 'live-marker';
     let liveMarker = new maplibregl.Marker({ element: markerEl });
 
-    // Marşrut xəttini (Neon Glow effektli) xəritəyə əlavə edən funksiya
     function setupRouteLayers() {
         if (map.getSource('route')) return;
 
@@ -220,7 +246,6 @@
             }
         });
 
-        // Xəttin altındakı neon parıltı (Glow)
         map.addLayer({
             id: 'route-glow',
             type: 'line',
@@ -228,13 +253,12 @@
             layout: { 'line-join': 'round', 'line-cap': 'round' },
             paint: {
                 'line-color': '#38bdf8',
-                'line-width': 12,
-                'line-opacity': 0.35,
+                'line-width': 14,
+                'line-opacity': 0.4,
                 'line-blur': 4
             }
         });
 
-        // Əsas parlaq marşrut xətti
         map.addLayer({
             id: 'route-line',
             type: 'line',
@@ -246,8 +270,7 @@
             }
         });
 
-        // Əgər Vektor 3D rejimindəyiksə, 3D binaları qabart
-        if (!isSatellite && map.getLayer('building-3d')) {
+        if (styles[currentStyleIndex].is3DBuildings && map.getLayer('building-3d')) {
             map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 0.85);
         }
     }
@@ -255,37 +278,35 @@
     map.on('style.load', () => {
         setupRouteLayers();
         if (pathCoords.length > 0) {
-            const last = pathCoords[pathCoords.length - 1];
-            liveMarker.setLngLat(last).addTo(map);
+            liveMarker.setLngLat(pathCoords[pathCoords.length - 1]).addTo(map);
         }
     });
 
-    // Sağ düymələrin idarə edilməsi
+    // 3D Bucaq düyməsi
     document.getElementById('tiltBtn').onclick = function() {
         is3DTilt = !is3DTilt;
         this.classList.toggle('active', is3DTilt);
         map.easeTo({ pitch: is3DTilt ? 60 : 0, duration: 600 });
     };
 
+    // Peyk / Xəritə rejimləri arasında keçid
     document.getElementById('layerBtn').onclick = function() {
-        isSatellite = !isSatellite;
-        this.textContent = isSatellite ? '🛰️ Peyk / 3D Şəhər' : '🏙️ 3D Binalar Aktiv';
-        this.classList.toggle('active', !isSatellite);
-        map.setStyle(isSatellite ? satelliteStyle : vector3DStyle);
+        currentStyleIndex = (currentStyleIndex + 1) % styles.length;
+        this.textContent = styles[currentStyleIndex].name;
+        map.setStyle(styles[currentStyleIndex].style);
     };
 
+    // Avto-İzləmə düyməsi
     document.getElementById('followBtn').onclick = function() {
         isAutoFollow = !isAutoFollow;
         this.classList.toggle('active', isAutoFollow);
     };
 
-    // İstifadəçi xəritəni əl ilə sürüşdürsə, avto-izləməni müvəqqəti söndür
     map.on('dragstart', () => {
         isAutoFollow = false;
         document.getElementById('followBtn').classList.remove('active');
     });
 
-    // Haversine məsafə düsturu
     function calculateDistance(lon1, lat1, lon2, lat2) {
         const R = 6371;
         const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -296,7 +317,6 @@
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    // İki nöqtə arasındakı hərəkət bucağını (Bearing) hesablayır
     function calculateBearing(lon1, lat1, lon2, lat2) {
         const dLon = (lon2 - lon1) * Math.PI / 180;
         const y = Math.sin(dLon) * Math.cos(lat2 * Math.PI / 180);
@@ -337,7 +357,6 @@
                 duration: 900,
                 essential: true
             };
-            // Hərəkət istiqamətinə görə xəritəni canlı döndər
             if (heading !== null && !isNaN(heading)) {
                 cameraOptions.bearing = heading;
             }
